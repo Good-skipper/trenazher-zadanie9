@@ -51,6 +51,7 @@ DEFAULTS = {
     "flush_msg": None,          # итог досылки неподтверждённой записи прошлой попытки
     "pwd_fails": 0,             # неверные вводы пароля учителя подряд
     "pwd_lock_until": None,     # до какого момента ввод пароля заблокирован
+    "attempt_id": None,         # id попытки: один на попытку (для дедупликации в журнале)
 }
 for key, value in DEFAULTS.items():
     st.session_state.setdefault(key, value)
@@ -136,6 +137,11 @@ def reset_attempt(mode: str) -> None:
     st.session_state.save_msg = None
     st.session_state.result = None
     st.session_state.time_up = False
+    # id попытки выдаётся один раз при старте: даже если финиш сработает дважды,
+    # в журнале окажется одна строка с этим id (дедупликация при чтении)
+    st.session_state.attempt_id = (
+        datetime.now(MOSCOW_TZ).strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
+    )
     now = datetime.now()
     st.session_state.start_ts = now
     if mode == "test":
@@ -438,6 +444,10 @@ def finish_attempt() -> None:
         f"верно «{a['right']}»"
         for a in st.session_state.answers if not a["ok"]
     ) or "нет ошибок"
+    if not st.session_state.get("attempt_id"):
+        st.session_state.attempt_id = (
+            datetime.now(MOSCOW_TZ).strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
+        )
     row = {
         "дата_время": datetime.now(MOSCOW_TZ).strftime("%Y-%m-%d %H:%M:%S"),
         "фамилия_имя": st.session_state.student["name"],
@@ -447,8 +457,7 @@ def finish_attempt() -> None:
         "отметка": st.session_state.result["mark"],
         "длительность_мин": round(duration, 1),
         "ошибки": mistakes,
-        "id_попытки": datetime.now(MOSCOW_TZ).strftime("%Y%m%d-%H%M%S")
-                      + "-" + uuid4().hex[:6],
+        "id_попытки": st.session_state.attempt_id,
     }
     # разрез по направлениям (для анализа слабых мест классом)
     for d, code in bank.DIR_CODE.items():
@@ -459,13 +468,17 @@ def finish_attempt() -> None:
         else:
             row[f"тема_{code}"] = ""
 
+    # защита от двойного завершения (двойной клик / гонка перерендеров):
+    # id один на попытку (дубль в таблице уберёт дедупликация по id при чтении),
+    # а флаг saved ставится ДО сетевой записи и откатывается при ошибке
     if not st.session_state.saved:
+        st.session_state.saved = True
         ok, msg = sheets.append_result(row)
         if ok:
-            st.session_state.saved = True
             st.session_state.pending_row = None
             st.session_state.save_msg = "✅ " + msg
         else:
+            st.session_state.saved = False
             st.session_state.pending_row = row
             st.session_state.save_msg = "⚠️ " + msg
 
