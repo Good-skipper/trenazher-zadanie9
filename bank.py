@@ -1457,3 +1457,53 @@ THEORY_MARKDOWN = """
 «посуда из глины» → **посудаизглины**. В тренажёре пробелы не влияют на проверку —
 принимаются оба варианта записи. Если ключ допускает несколько форм, подойдёт любая.
 """
+
+
+# ---------------------------------------------------------------------------
+# Журнал (схема вкладки) и приёмочные тесты (selftest)
+# ---------------------------------------------------------------------------
+
+WORKSHEET_DEFAULT = "результаты_задание9"
+CSV_NAME = "результаты_тренажёр_задание9.csv"
+
+JOURNAL_COLUMNS = [
+    "дата_время", "фамилия_имя", "класс", "режим",
+    "всего_баллов", "всего_макс", "процент", "отметка",
+    "тема_sogl_upr", "тема_upr_sogl", "тема_upr_prim", "тема_prim_upr",
+    "тема_sogl_prim", "тема_prim_sogl",
+    "длительность_мин", "ошибки",
+    "id_попытки",
+]
+
+JOURNAL_NUMERIC = ["всего_баллов", "всего_макс", "процент"]
+
+
+def task_signature(task: dict) -> str:
+    """Уникальный ключ задания (для проверки повторов в сборках selftest)."""
+    return normalize_answer(task["phrase"])
+
+
+def selftest_extra() -> list[str]:
+    """Специфичные приёмочные тесты: нормализация ответа и квота направлений."""
+    problems: list[str] = []
+    tests = [
+        ("ПОСУДА ИЗ ГЛИНЫ.", ["посудаизглины"], True),
+        ("посуда, из глины!", ["посудаизглины"], True),
+        ("ПО-судА из глины", ["посудаизглины"], True),
+        ("Ёлкин ёж", ["елкин еж"], True),
+        ("   ", ["посудаизглины"], False),
+        ("посуда из бетона", ["посудаизглины"], False),
+    ]
+    for given, keys, expected in tests:
+        if check_answer(given, keys) != expected:
+            problems.append(f"check_answer({given!r}) != {expected}")
+    import collections
+    quota = 0
+    for _ in range(300):
+        qz = build_quiz(QUIZ_SIZE)
+        counts = collections.Counter(x["dir"] for x in qz)
+        if any(v < 1 for v in counts.values()):
+            quota += 1
+    if quota:
+        problems.append(f"квота направлений: нарушена в {quota} из 300 сборок")
+    return problems
